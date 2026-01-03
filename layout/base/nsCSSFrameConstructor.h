@@ -665,12 +665,15 @@ class nsCSSFrameConstructor final : public nsFrameManager {
      has an mFullConstructor.  In this case, there is no relevant mData or
      mFunc */
 #define FCDATA_FUNC_IS_FULL_CTOR 0x4
-  /* If FCDATA_DISALLOW_OUT_OF_FLOW is set, do not allow the frame to
-     float or be absolutely positioned.  This can also be used with
-     FCDATA_FUNC_IS_FULL_CTOR to indicate what the full-constructor
-     function will do. */
-#define FCDATA_DISALLOW_OUT_OF_FLOW 0x8
-  // 0x10 is free
+  /* If FCDATA_DISALLOW_FLOAT is set, do not allow the frame to float.
+     This can also be used with FCDATA_FUNC_IS_FULL_CTOR to indicate what the
+     full-constructor function will do. */
+#define FCDATA_DISALLOW_FLOAT 0x8
+  /* If FCDATA_DISALLOW_ABSOLUTELY_POSITIONED is set, do not allow the frame to
+     be absolutely positioned. This can also be used with
+     FCDATA_FUNC_IS_FULL_CTOR to indicate what the full-constructor function
+     will do. */
+#define FCDATA_DISALLOW_ABSOLUTELY_POSITIONED 0x10
   /* If FCDATA_WRAP_KIDS_IN_BLOCKS is set, the inline kids of the frame
      will be wrapped in blocks.  This is only usable for MathML at the
      moment. */

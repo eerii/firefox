@@ -9,8 +9,6 @@
  * tree and updating of that tree in response to dynamic changes
  */
 
-#include "nsCSSFrameConstructor.h"
-
 #include "ActiveLayerTracker.h"
 #include "ChildIterator.h"
 #include "RetainedDisplayListBuilder.h"
@@ -57,6 +55,7 @@
 #include "nsBlockFrame.h"
 #include "nsCRT.h"
 #include "nsCSSAnonBoxes.h"
+#include "nsCSSFrameConstructor.h"
 #include "nsCSSPseudoElements.h"
 #include "nsCanvasFrame.h"
 #include "nsCheckboxRadioFrame.h"
@@ -845,7 +844,7 @@ void nsFrameConstructorState::PushAbsoluteContainingBlock(
     if (!aPositionedFrame || aPositionedFrame->IsFixedPosContainingBlock()) {
       // See if we need to treat abspos and fixedpos the same. This happens if
       // we're a transformed/filtered/etc element, or if we force a null abspos
-      // containing block (for mathml for example).
+      // containing block.
       return &mAbsoluteList;
     }
     if (aPositionedFrame->StyleDisplay()->mTopLayer == StyleTopLayer::Auto) {
@@ -1074,6 +1073,7 @@ void nsFrameConstructorState::AddChild(
   // the returned frame items really has containing block.
   nsFrameList* frameList;
   if (outOfFlowFrameList && outOfFlowFrameList->mContainingBlock) {
+    // TODO: This assert is failing
     MOZ_ASSERT(aNewFrame->GetParent() == outOfFlowFrameList->mContainingBlock,
                "Parent of the frame is not the containing block?");
     frameList = outOfFlowFrameList;
@@ -3737,11 +3737,13 @@ void nsCSSFrameConstructor::ConstructFrameFromItemInternal(
   } else {
     newFrame = (*data->mFunc.mCreationFunc)(mPresShell, computedStyle);
 
-    const bool allowOutOfFlow = !(bits & FCDATA_DISALLOW_OUT_OF_FLOW);
+    const bool allowFloat = !(bits & FCDATA_DISALLOW_FLOAT);
+    const bool allowAbsolutelyPositioned =
+        !(bits & FCDATA_DISALLOW_ABSOLUTELY_POSITIONED);
     const bool isPopup = aItem.mIsPopup;
 
     nsContainerFrame* geometricParent =
-        (isPopup || allowOutOfFlow)
+        (isPopup || (allowFloat && allowAbsolutelyPositioned))
             ? aState.GetGeometricParent(*display, aParentFrame)
             : aParentFrame;
 
@@ -3795,7 +3797,7 @@ void nsCSSFrameConstructor::ConstructFrameFromItemInternal(
     }
 
     aState.AddChild(primaryFrame, aFrameList, content, aParentFrame,
-                    allowOutOfFlow, allowOutOfFlow);
+                    allowAbsolutelyPositioned, allowFloat);
 
     nsContainerFrame* newFrameAsContainer = do_QueryFrame(newFrame);
     if (newFrameAsContainer) {
@@ -4268,8 +4270,8 @@ nsCSSFrameConstructor::FindDisplayData(const nsStyleDisplay& aDisplay,
     case StyleDisplayInside::TableColumnGroup: {
       static constexpr FrameConstructionData data(
           ToCreationFunc(NS_NewTableColGroupFrame),
-          FCDATA_IS_TABLE_PART | FCDATA_DISALLOW_OUT_OF_FLOW |
-              FCDATA_SKIP_ABSPOS_PUSH |
+          FCDATA_IS_TABLE_PART | FCDATA_DISALLOW_FLOAT |
+              FCDATA_DISALLOW_ABSOLUTELY_POSITIONED | FCDATA_SKIP_ABSPOS_PUSH |
               FCDATA_DESIRED_PARENT_TYPE_TO_BITS(eTypeTable));
       return &data;
     }
@@ -4471,7 +4473,7 @@ void nsCSSFrameConstructor::FlushAccumulatedBlock(
       styleSet->ResolveInheritingAnonymousBoxStyle(anonPseudo, parentContext);
 
   // then, create a block frame that will wrap the child frames. Make it a
-  // MathML frame so that Get(Absolute/Float)ContainingBlockFor know that this
+  // MathML frame so that GetFloatContainingBlockFor know that this
   // is not a suitable block.
   nsContainerFrame* blockFrame =
       NS_NewMathMLmathBlockFrame(mPresShell, blockContext);
@@ -4492,9 +4494,9 @@ void nsCSSFrameConstructor::FlushAccumulatedBlock(
 
 // Only <math> elements can be floated. All other MathML should be in-flow
 // or positioned.
-#define MATHML_DATA(_func)                                                    \
-  FrameConstructionData {                                                     \
-    _func, FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_WRAP_KIDS_IN_BLOCKS           \
+#define MATHML_DATA(_func)                                    \
+  FrameConstructionData {                                     \
+    _func, FCDATA_DISALLOW_FLOAT | FCDATA_WRAP_KIDS_IN_BLOCKS \
   }
 
 #define SIMPLE_MATHML_CREATE(_tag, _func) {nsGkAtoms::_tag, MATHML_DATA(_func)}
@@ -4660,11 +4662,11 @@ nsIFrame* nsCSSFrameConstructor::ConstructMarker(
 
 // Only outer <svg> elements can be floated or positioned.  All other SVG
 // should be in-flow.
-#define SIMPLE_SVG_FCDATA(_func)                      \
-  FrameConstructionData(ToCreationFunc(_func),        \
-                        FCDATA_DISALLOW_OUT_OF_FLOW | \
-                            FCDATA_SKIP_ABSPOS_PUSH | \
-                            FCDATA_DISALLOW_GENERATED_CONTENT)
+#define SIMPLE_SVG_FCDATA(_func)                                      \
+  FrameConstructionData(                                              \
+      ToCreationFunc(_func),                                          \
+      FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED | \
+          FCDATA_SKIP_ABSPOS_PUSH | FCDATA_DISALLOW_GENERATED_CONTENT)
 #define SIMPLE_SVG_CREATE(_tag, _func) \
   {nsGkAtoms::_tag, SIMPLE_SVG_FCDATA(_func)}
 
@@ -4807,9 +4809,10 @@ nsCSSFrameConstructor::FindSVGData(const Element& aElement,
     // for generated content.
     static constexpr FrameConstructionData sTSpanData(
         ToCreationFunc(NS_NewInlineFrame),
-        FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_SKIP_ABSPOS_PUSH |
-            FCDATA_DISALLOW_GENERATED_CONTENT | FCDATA_IS_LINE_PARTICIPANT |
-            FCDATA_IS_INLINE | FCDATA_USE_CHILD_ITEMS);
+        FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED |
+            FCDATA_SKIP_ABSPOS_PUSH | FCDATA_DISALLOW_GENERATED_CONTENT |
+            FCDATA_IS_LINE_PARTICIPANT | FCDATA_IS_INLINE |
+            FCDATA_USE_CHILD_ITEMS);
     if (tag == nsGkAtoms::textPath) {
       if (aAllowsTextPathChild) {
         return &sTSpanData;
@@ -4837,11 +4840,13 @@ nsCSSFrameConstructor::FindSVGData(const Element& aElement,
       SIMPLE_SVG_CREATE(defs, NS_NewSVGContainerFrame),
       {nsGkAtoms::text,
        {NS_NewSVGTextFrame,
-        FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_ALLOW_BLOCK_STYLES,
+        FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED |
+            FCDATA_ALLOW_BLOCK_STYLES,
         PseudoStyleType::mozSVGText}},
       {nsGkAtoms::foreignObject,
        {ToCreationFunc(NS_NewSVGForeignObjectFrame),
-        FCDATA_DISALLOW_OUT_OF_FLOW, PseudoStyleType::mozSVGForeignContent}},
+        FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED,
+        PseudoStyleType::mozSVGForeignContent}},
       SIMPLE_SVG_CREATE(a, NS_NewSVGAFrame),
       SIMPLE_SVG_CREATE(linearGradient, NS_NewSVGLinearGradientFrame),
       SIMPLE_SVG_CREATE(radialGradient, NS_NewSVGRadialGradientFrame),
@@ -5249,7 +5254,8 @@ void nsCSSFrameConstructor::AddFrameConstructionItemsInternal(
         // If we make this test precise, we can remove some of the code dealing
         // with the imprecision in ConstructInline and adjust the comments on
         // mIsAllInline and mIsBlock in the header.
-        (!(bits & FCDATA_DISALLOW_OUT_OF_FLOW) &&
+        (!(bits &
+           (FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED)) &&
          aState.GetGeometricParent(display, nullptr));
 
     // Set mIsBlock conservatively.  It's OK to set it false for some real
@@ -8574,8 +8580,8 @@ const nsCSSFrameConstructor::PseudoParentData
          PseudoStyleType::tableRowGroup},
         // Column group
         {{ToCreationFunc(NS_NewTableColGroupFrame),
-          FCDATA_IS_TABLE_PART | FCDATA_SKIP_FRAMESET |
-              FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_USE_CHILD_ITEMS |
+          FCDATA_IS_TABLE_PART | FCDATA_SKIP_FRAMESET | FCDATA_DISALLOW_FLOAT |
+              FCDATA_DISALLOW_ABSOLUTELY_POSITIONED | FCDATA_USE_CHILD_ITEMS |
               FCDATA_SKIP_ABSPOS_PUSH |
               // Not FCDATA_IS_WRAPPER_ANON_BOX, because we don't need to
               // restyle these: they have non-inheriting styles.
@@ -11767,7 +11773,8 @@ bool nsCSSFrameConstructor::FrameConstructionItem::NeedsAnonFlexOrGridItem(
       return true;
     }
     if (mIsPopup ||
-        (!(mFCData->mBits & FCDATA_DISALLOW_OUT_OF_FLOW) &&
+        (!(mFCData->mBits &
+           (FCDATA_DISALLOW_FLOAT | FCDATA_DISALLOW_ABSOLUTELY_POSITIONED)) &&
          aState.GetGeometricParent(*mComputedStyle->StyleDisplay(), nullptr))) {
       // We're abspos or fixedpos (or a XUL popup), which means we'll spawn a
       // placeholder which (because our container is an emulated legacy box)
