@@ -3703,8 +3703,6 @@ void nsCSSFrameConstructor::ConstructFrameFromItemInternal(
 #define CHECK_ONLY_ONE_BIT(_bit1, _bit2)           \
   NS_ASSERTION(!(bits & _bit1) || !(bits & _bit2), \
                "Only one of these bits should be set")
-  CHECK_ONLY_ONE_BIT(FCDATA_FUNC_IS_FULL_CTOR,
-                     FCDATA_FORCE_NULL_ABSPOS_CONTAINER);
   CHECK_ONLY_ONE_BIT(FCDATA_FUNC_IS_FULL_CTOR, FCDATA_WRAP_KIDS_IN_BLOCKS);
   CHECK_ONLY_ONE_BIT(FCDATA_FUNC_IS_FULL_CTOR, FCDATA_IS_POPUP);
   CHECK_ONLY_ONE_BIT(FCDATA_FUNC_IS_FULL_CTOR, FCDATA_SKIP_ABSPOS_PUSH);
@@ -3805,9 +3803,7 @@ void nsCSSFrameConstructor::ConstructFrameFromItemInternal(
       nsFrameList childList;
       nsFrameConstructorSaveState absoluteSaveState;
 
-      if (bits & FCDATA_FORCE_NULL_ABSPOS_CONTAINER) {
-        aState.PushAbsoluteContainingBlock(nullptr, nullptr, absoluteSaveState);
-      } else if (!(bits & FCDATA_SKIP_ABSPOS_PUSH)) {
+      if (!(bits & FCDATA_SKIP_ABSPOS_PUSH)) {
         maybeAbsoluteContainingBlock->AddStateBits(
             NS_FRAME_CAN_HAVE_ABSPOS_CHILDREN);
         if (maybeAbsoluteContainingBlockStyleFrame->IsAbsPosContainingBlock()) {
@@ -4486,6 +4482,7 @@ void nsCSSFrameConstructor::FlushAccumulatedBlock(
   for (nsIFrame* f : aBlockList) {
     f->SetParentIsWrapperAnonBox();
   }
+  // TODO: Check here
   // abs-pos and floats are disabled in MathML children so we don't have to
   // worry about messing up those.
   blockFrame->SetInitialChildList(FrameChildListID::Principal,
@@ -4493,12 +4490,11 @@ void nsCSSFrameConstructor::FlushAccumulatedBlock(
   aNewList.AppendFrame(nullptr, blockFrame);
 }
 
-// Only <math> elements can be floated or positioned.  All other MathML
-// should be in-flow.
+// Only <math> elements can be floated. All other MathML should be in-flow
+// or positioned.
 #define MATHML_DATA(_func)                                                    \
   FrameConstructionData {                                                     \
-    _func, FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_FORCE_NULL_ABSPOS_CONTAINER | \
-               FCDATA_WRAP_KIDS_IN_BLOCKS                                     \
+    _func, FCDATA_DISALLOW_OUT_OF_FLOW | FCDATA_WRAP_KIDS_IN_BLOCKS           \
   }
 
 #define SIMPLE_MATHML_CREATE(_tag, _func) {nsGkAtoms::_tag, MATHML_DATA(_func)}
@@ -4520,14 +4516,13 @@ nsCSSFrameConstructor::FindMathMLData(const Element& aElement,
     if (aStyle.StyleDisplay()->IsBlockOutsideStyle()) {
       static constexpr FrameConstructionData sBlockMathData(
           ToCreationFunc(NS_NewMathMLmathBlockFrame),
-          FCDATA_FORCE_NULL_ABSPOS_CONTAINER | FCDATA_WRAP_KIDS_IN_BLOCKS);
+          FCDATA_WRAP_KIDS_IN_BLOCKS);
       return &sBlockMathData;
     }
 
     static constexpr FrameConstructionData sInlineMathData(
         ToCreationFunc(NS_NewMathMLmathInlineFrame),
-        FCDATA_FORCE_NULL_ABSPOS_CONTAINER | FCDATA_IS_LINE_PARTICIPANT |
-            FCDATA_WRAP_KIDS_IN_BLOCKS);
+        FCDATA_IS_LINE_PARTICIPANT | FCDATA_WRAP_KIDS_IN_BLOCKS);
     return &sInlineMathData;
   }
 
@@ -5381,13 +5376,6 @@ nsContainerFrame* nsCSSFrameConstructor::GetAbsoluteContainingBlock(
   // Starting with aFrame, look for a frame that is absolutely positioned or
   // relatively positioned (and transformed, if aType is FIXED)
   for (nsIFrame* frame = aFrame; frame; frame = frame->GetParent()) {
-    if (frame->IsMathMLFrame()) {
-      // If it's mathml, bail out -- no absolute positioning out from inside
-      // mathml frames.  Note that we don't make this part of the loop
-      // condition because of the stuff at the end of this method...
-      return nullptr;
-    }
-
     // Look for the ICB.
     if (aType == FIXED_POS) {
       LayoutFrameType t = frame->Type();

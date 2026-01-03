@@ -670,11 +670,7 @@ class nsCSSFrameConstructor final : public nsFrameManager {
      FCDATA_FUNC_IS_FULL_CTOR to indicate what the full-constructor
      function will do. */
 #define FCDATA_DISALLOW_OUT_OF_FLOW 0x8
-  /* If FCDATA_FORCE_NULL_ABSPOS_CONTAINER is set, make sure to push a
-     null absolute containing block before processing children for this
-     frame.  If this is not set, the frame will be pushed as the
-     absolute containing block as needed, based on its style */
-#define FCDATA_FORCE_NULL_ABSPOS_CONTAINER 0x10
+  // 0x10 is free
   /* If FCDATA_WRAP_KIDS_IN_BLOCKS is set, the inline kids of the frame
      will be wrapped in blocks.  This is only usable for MathML at the
      moment. */
